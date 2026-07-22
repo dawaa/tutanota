@@ -90,15 +90,28 @@ impl MailFacade {
 		mailbox: &MailBox,
 	) -> Result<FolderSystem, ApiCallError> {
 		let folders_list = &mailbox.mailSets.mailSets;
-		let folders: Vec<MailSet> = self
-			.crypto_entity_client
-			.load_range(
-				folders_list,
-				&GeneratedId::min_id(),
-				100,
-				ListLoadDirection::ASC,
-			)
-			.await?;
+		// Page through the whole MailSet list (loadAll semantics, like the TS
+		// client): a single load_range page silently drops any sets past the
+		// page size for accounts with many folders/labels.
+		const PAGE_SIZE: usize = 100;
+		let mut folders: Vec<MailSet> = Vec::new();
+		let mut start = GeneratedId::min_id();
+		loop {
+			let page: Vec<MailSet> = self
+				.crypto_entity_client
+				.load_range(folders_list, &start, PAGE_SIZE, ListLoadDirection::ASC)
+				.await?;
+			let full_page = page.len() == PAGE_SIZE;
+			let next_start = page
+				.last()
+				.and_then(|f| f._id.as_ref())
+				.map(|id| id.element_id.clone());
+			folders.extend(page);
+			match next_start {
+				Some(id) if full_page => start = id,
+				_ => break,
+			}
+		}
 		Ok(FolderSystem::new(folders))
 	}
 
