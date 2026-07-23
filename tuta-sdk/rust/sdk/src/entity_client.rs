@@ -368,11 +368,7 @@ impl EntityClient {
 		let response = self
 			.post_instance_changes(parsed_entity, type_ref, HttpMethod::POST)
 			.await?;
-
-		assert!(
-			response.status >= 200 && response.status <= 300,
-			"non-ok status code"
-		);
+		Self::verify_ok_status("create_instance", type_ref, &response)?;
 
 		let raw_response = response
 			.body
@@ -413,12 +409,33 @@ impl EntityClient {
 		let response = self
 			.post_instance_changes(parsed_entity, type_ref, HttpMethod::PUT)
 			.await?;
-		assert!(
-			response.status >= 200 && response.status <= 299,
-			"non-ok status code {}",
-			response.status
-		);
-		Ok(())
+		Self::verify_ok_status("update_instance", type_ref, &response)
+	}
+
+	/// A server rejection is a runtime condition, not a programming error —
+	/// map non-2xx to `ApiCallError` (with the response body logged for
+	/// diagnosis) instead of panicking the calling task.
+	fn verify_ok_status(
+		operation: &str,
+		type_ref: &TypeRef,
+		response: &RestResponse,
+	) -> Result<(), ApiCallError> {
+		match response.status {
+			200..=299 => Ok(()),
+			status => {
+				log::warn!(
+					"{operation} {type_ref} rejected with status {status}: {}",
+					response
+						.body
+						.as_deref()
+						.map(String::from_utf8_lossy)
+						.unwrap_or_default()
+				);
+				Err(ApiCallError::ServerResponseError {
+					source: HttpError::from_http_response(status, &response.headers)?,
+				})
+			},
+		}
 	}
 
 	/// Deletes an existing single entity/instance on the backend
