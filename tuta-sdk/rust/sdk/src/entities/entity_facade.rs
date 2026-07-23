@@ -396,6 +396,25 @@ impl EntityFacadeImpl {
 					error: None,
 				})
 			},
+			(Cardinality::One, true, ElementValue::Bytes(bytes)) if bytes.is_empty() => {
+				// An empty ciphertext is the "default value" marker for encrypted
+				// fields — the server stores it when a value was added to a type
+				// after its initial definition, and clients write it for a
+				// deliberately empty value (e.g. MailFolder.color, see
+				// EditLabelDialog). It is not decryptable; mirror
+				// CryptoMapper.decryptValue in the TS client: return the default.
+				let value = model_value.value_type.get_default();
+				Ok(MappedValue { value, error: None })
+			},
+			(Cardinality::ZeroOrOne, true, ElementValue::Bytes(bytes)) if bytes.is_empty() => {
+				// Same marker with ZeroOrOne cardinality decrypts to null in the
+				// TS client (cardinality may have changed ZeroOrOne -> One ->
+				// ZeroOrOne over the type's lifetime).
+				Ok(MappedValue {
+					value: ElementValue::Null,
+					error: None,
+				})
+			},
 			(Cardinality::One | Cardinality::ZeroOrOne, true, ElementValue::Bytes(bytes)) => {
 				// If it's a proper encrypted value, then we need to decrypt it and parse it.
 				let plaintext = session_key.decrypt_data(bytes.as_slice()).map_err(|e| {
@@ -921,6 +940,34 @@ mod tests {
 		.map(|a| a.value);
 
 		assert_eq!(Ok(ElementValue::String(String::default())), decrypted_value);
+	}
+
+	#[test]
+	fn decrypt_empty_bytes_one_returns_default() {
+		// Empty ciphertext = default-value marker (e.g. a colorless
+		// MailFolder.color); must not reach the AES layer.
+		let decrypted_value = EntityFacadeImpl::decrypt_and_parse_value(
+			ElementValue::Bytes(vec![]),
+			&GenericAesKey::from_bytes(&KNOWN_SK).unwrap(),
+			"test",
+			&create_model_value(ValueType::String, true, Cardinality::One),
+		)
+		.map(|a| a.value);
+
+		assert_eq!(Ok(ElementValue::String(String::default())), decrypted_value);
+	}
+
+	#[test]
+	fn decrypt_empty_bytes_zero_or_one_returns_null() {
+		let decrypted_value = EntityFacadeImpl::decrypt_and_parse_value(
+			ElementValue::Bytes(vec![]),
+			&GenericAesKey::from_bytes(&KNOWN_SK).unwrap(),
+			"test",
+			&create_model_value(ValueType::String, true, Cardinality::ZeroOrOne),
+		)
+		.map(|a| a.value);
+
+		assert_eq!(Ok(ElementValue::Null), decrypted_value);
 	}
 
 	#[test]
