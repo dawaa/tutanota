@@ -307,6 +307,11 @@ impl EntityClient {
 		let mut raw_entity = self.json_serializer.serialize(type_ref, parsed_entity)?;
 		let (list_id, element_id) = extract_parsed_entity_id(type_ref, entity_id);
 
+		// The base URL already ends with '/'; only a list element needs the
+		// extra separator between its list and element ids. Pushing it
+		// unconditionally gave element types (e.g. TutanotaProperties) a
+		// `…/type//<id>` URL, which the server rejects with an empty 400.
+		let needs_separator = list_id.is_some();
 		if let Some(list_id) = list_id {
 			request_url.push_str(list_id.as_str());
 		}
@@ -325,7 +330,9 @@ impl EntityClient {
 			raw_entity.insert(id_field_attribute_id, JsonElement::Null);
 			raw_entity.insert(permissions_field_attribute_id, JsonElement::Null);
 		} else {
-			request_url.push('/');
+			if needs_separator {
+				request_url.push('/');
+			}
 			request_url.push_str(element_id.as_str());
 		}
 
